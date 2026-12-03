@@ -101,7 +101,7 @@
       <div class="nsu-panel-header">
         <div class="nsu-panel-title">
           <span>⚡ NSU Course Scraper & Quick Filter</span>
-          <span class="nsu-badge-version">v1.5.1</span>
+          <span class="nsu-badge-version">v1.5.2</span>
         </div>
         <div class="nsu-stats-bar" id="nsu-stats-bar">
           <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-open-shortlist">
@@ -714,12 +714,13 @@
       applyFilterFromUI();
       showToast('Filter updated from extension popup!');
     } else if (event.data.type === 'OPEN_SCHEDULE_MODAL') {
-      if (event.data.payload && event.data.payload.courses) {
-        const tokens = event.data.payload.courses.split(/[\s,]+/).filter(Boolean);
-        tokens.forEach(t => shortlistedCourses.add(t.toUpperCase()));
-        saveShortlist();
-      }
       openScheduleModal();
+      if (event.data.payload && event.data.payload.courses) {
+        const addInput = document.getElementById('nsu-shortlist-add-input');
+        if (addInput && !addInput.value.trim()) {
+          addInput.value = event.data.payload.courses;
+        }
+      }
     } else if (event.data.type === 'REQUEST_STATS') {
       updateStats();
     } else if (event.data.type === 'UPDATE_AVAILABLE') {
@@ -2010,9 +2011,18 @@
 
         if (itemsForCourse && itemsForCourse.length > 0) {
           const matchesAnyRule = itemsForCourse.some(rule => {
-            if (rule.faculty && rule.faculty !== fac) return false;
-            if (rule.timingMode === 'specific' && rule.section && rule.section !== sec) return false;
-            return true;
+            const ruleFac = (rule.faculty || '').trim().toUpperCase();
+            if (!ruleFac || ruleFac !== fac) return false;
+            if (rule.timingMode === 'all_faculty') return true;
+
+            const secArr = (rule.sections && Array.isArray(rule.sections) && rule.sections.length > 0)
+              ? rule.sections.map(s => s.toString().trim())
+              : (rule.section ? [rule.section.toString().trim()] : []);
+
+            if (secArr.length > 0) {
+              return secArr.includes(sec);
+            }
+            return false;
           });
           if (!matchesAnyRule) continue;
         }
@@ -2086,7 +2096,13 @@
       const secs = getAllSectionsForCourse(course, openOnly, items);
 
       if (secs.length === 0) {
-        const desc = items.map(it => it.timingMode === 'specific' ? `${it.faculty} Sec ${it.section}` : `${it.faculty}`).join(' / ');
+        const desc = items.map(it => {
+          if (it.timingMode === 'all_faculty') return `${it.faculty} (All)`;
+          const secArr = (it.sections && Array.isArray(it.sections) && it.sections.length > 0)
+            ? it.sections
+            : (it.section ? [it.section] : []);
+          return secArr.length > 0 ? `${it.faculty} Sec ${secArr.join(', ')}` : `${it.faculty}`;
+        }).join(' / ');
         showToast(`No sections found for ${course} (${desc})!`);
         const placeholder = document.getElementById('nsu-sched-placeholder');
         placeholder.innerHTML = `
