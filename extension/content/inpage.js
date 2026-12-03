@@ -101,7 +101,7 @@
       <div class="nsu-panel-header">
         <div class="nsu-panel-title">
           <span>⚡ NSU Course Scraper & Quick Filter</span>
-          <span class="nsu-badge-version">v1.5</span>
+          <span class="nsu-badge-version">v1.5.1</span>
         </div>
         <div class="nsu-stats-bar" id="nsu-stats-bar">
           <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-open-shortlist">
@@ -1927,7 +1927,7 @@
     if (daysSet.has('S') && daysSet.has('T')) {
       dayGroup = 'ST';
     } else if (daysSet.has('R') && daysSet.has('A')) {
-      dayGroup = 'ST'; // Treat RA as standard ST cluster at NSU
+      dayGroup = 'RA'; // RA (Thu/Sat) has its own final exam schedule separate from ST (Sun/Tue)
     } else if (daysSet.has('M') && daysSet.has('W')) {
       dayGroup = 'MW';
     } else if (daysSet.has('S')) {
@@ -2201,7 +2201,7 @@
     const daysArr = DAYS_ORDER.filter(d => sch._daysSet.has(d)).map(d => DAY_NAMES[d].slice(0, 3));
     let finalsTag = '';
     if (sch._hasFinalClash) {
-      const clashCourses = sch._finalClashes.map(c => `${c.secA.course} & ${c.secB.course}`).join(', ');
+      const clashCourses = sch._finalClashes.map(c => `${c.secA.course} & ${c.secB.course}`).join(' | ');
       finalsTag = `<span class="nsu-tag nsu-tag-finals-clash" title="These courses share a final exam day due to a 1-slot gap on the same day: ${escapeHTML(clashCourses)}">⚠️ Same-Day Finals: ${escapeHTML(clashCourses)}</span>`;
     } else {
       finalsTag = `<span class="nsu-tag nsu-tag-finals-ok" title="All theory courses have finals on separate days!">✅ Finals Spread Out (No Same-Day Finals)</span>`;

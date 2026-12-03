@@ -116,7 +116,7 @@ def is_lab_course(course_code: str) -> bool:
 def get_final_exam_day_key(section: Dict) -> Optional[str]:
     """
     Computes the final exam day identifier for a theory course section at NSU.
-    NSU schedules final exams based on meeting days (ST/RA vs MW) and time slot parity.
+    NSU schedules final exams based on meeting days (ST, MW, and RA are separate groups) and time slot parity.
     - Slot 1 (08:00 - 09:30), Slot 3 (11:20 - 12:50), Slot 5 (02:40 - 04:10) -> ODD parity
     - Slot 2 (09:40 - 11:10), Slot 4 (01:00 - 02:30), Slot 6 (04:20 - 05:50) -> EVEN parity
     Classes on the same day group with 1-slot gaps have the same parity and thus share the SAME final exam day.
@@ -143,7 +143,7 @@ def get_final_exam_day_key(section: Dict) -> Optional[str]:
     if "S" in days and "T" in days:
         day_group = "ST"
     elif "R" in days and "A" in days:
-        day_group = "ST"  # Treat RA / ST as standard 2-day cluster
+        day_group = "RA"
     elif "M" in days and "W" in days:
         day_group = "MW"
     elif "S" in days:
@@ -457,7 +457,7 @@ def display_schedule_summary(schedule: GeneratedSchedule, index: int, total: int
     if not clashes:
         finals_str = f"{Fore.GREEN}✅ Spread Out (No Same-Day Finals){Style.RESET_ALL}"
     else:
-        pairs_str = ", ".join(f"{s1['Course']} & {s2['Course']}" for s1, s2 in clashes)
+        pairs_str = " | ".join(f"{s1['Course']} & {s2['Course']}" for s1, s2 in clashes)
         finals_str = f"{Fore.YELLOW}⚠️ Same-Day Finals: {pairs_str}{Style.RESET_ALL}"
 
     print(f"\n{Fore.MAGENTA}{Style.BRIGHT}=== Schedule #{index} of {total} {status_str} ==={Style.RESET_ALL}")
