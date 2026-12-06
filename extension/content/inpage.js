@@ -23,12 +23,13 @@
 
   // Filter State
   const filterState = {
-    courses: [],
-    faculties: [],
+    query: '',
+    parsed: { courseTokens: [], facultyTokens: [], eitherTokens: [], pairTokens: [] },
     openOnly: false,
     includeLabs: true,
     matchMode: 'AND' // 'AND' | 'OR'
   };
+  let datasetLookupCache = null;
 
   // Wait for jQuery and DataTable to be ready
   function initWhenReady() {
@@ -101,7 +102,7 @@
       <div class="nsu-panel-header">
         <div class="nsu-panel-title">
           <span>⚡ NSU Course Scraper & Quick Filter</span>
-          <span class="nsu-badge-version">v1.5.2</span>
+          <span class="nsu-badge-version">v1.6</span>
         </div>
         <div class="nsu-stats-bar" id="nsu-stats-bar">
           <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-open-shortlist">
@@ -114,36 +115,28 @@
 
       <div class="nsu-filter-grid">
         <div class="nsu-input-group">
-          <label for="nsu-input-courses">
-            <span>Course Codes:</span>
-            <span class="nsu-input-hint">Separate by comma or space (e.g. CSE115, MAT120)</span>
+          <label for="nsu-input-search">
+            <span>🔍 Search Courses or Faculty:</span>
+            <span class="nsu-input-hint">Type course codes, faculty initials/names, or both (e.g. CSE115, NvA, MAT120:ARM)</span>
           </label>
           <div class="nsu-input-wrapper">
-            <input type="text" id="nsu-input-courses" placeholder="e.g. CSE115, MAT120, ENG102, PHY107" autocomplete="off" />
+            <input type="text" id="nsu-input-search" placeholder="e.g. CSE115, MAT120, NvA, Shaifur (or CSE115 NvA)..." autocomplete="off" />
+            <button type="button" class="nsu-input-clear" id="nsu-btn-clear-input" title="Clear search">&times;</button>
           </div>
           <div class="nsu-quick-chips">
-            <span class="nsu-chip" data-course="CSE115">CSE115</span>
-            <span class="nsu-chip" data-course="CSE215">CSE215</span>
-            <span class="nsu-chip" data-course="MAT120">MAT120</span>
-            <span class="nsu-chip" data-course="ENG102">ENG102</span>
-            <span class="nsu-chip" data-course="PHY107">PHY107</span>
-            <span class="nsu-chip" data-course="ACT201">ACT201</span>
-          </div>
-        </div>
-
-        <div class="nsu-input-group">
-          <label for="nsu-input-faculties">
-            <span>Faculty Initial / Name:</span>
-            <span class="nsu-input-hint">Separate by comma or space (e.g. NvA, Shaifur)</span>
-          </label>
-          <div class="nsu-input-wrapper">
-            <input type="text" id="nsu-input-faculties" placeholder="e.g. NvA, Shaifur, ARM, HAS" autocomplete="off" />
-          </div>
-          <div class="nsu-quick-chips">
-            <span class="nsu-chip" data-faculty="NvA">NvA</span>
-            <span class="nsu-chip" data-faculty="Shaifur">Shaifur</span>
-            <span class="nsu-chip" data-faculty="ARM">ARM</span>
-            <span class="nsu-chip" data-faculty="HAS">HAS</span>
+            <span class="nsu-chip-label">Courses:</span>
+            <span class="nsu-chip" data-token="CSE115">CSE115</span>
+            <span class="nsu-chip" data-token="CSE215">CSE215</span>
+            <span class="nsu-chip" data-token="MAT120">MAT120</span>
+            <span class="nsu-chip" data-token="ENG102">ENG102</span>
+            <span class="nsu-chip" data-token="PHY107">PHY107</span>
+            <span class="nsu-chip" data-token="ACT201">ACT201</span>
+            <span class="nsu-chip-sep">|</span>
+            <span class="nsu-chip-label">Faculty:</span>
+            <span class="nsu-chip nsu-chip-faculty" data-token="NvA">NvA</span>
+            <span class="nsu-chip nsu-chip-faculty" data-token="Shaifur">Shaifur</span>
+            <span class="nsu-chip nsu-chip-faculty" data-token="ARM">ARM</span>
+            <span class="nsu-chip nsu-chip-faculty" data-token="HAS">HAS</span>
           </div>
         </div>
       </div>
@@ -188,8 +181,8 @@
   }
 
   function bindUIEvents() {
-    const courseInput = document.getElementById('nsu-input-courses');
-    const facultyInput = document.getElementById('nsu-input-faculties');
+    const searchInput = document.getElementById('nsu-input-search');
+    const clearInputBtn = document.getElementById('nsu-btn-clear-input');
     const openToggle = document.getElementById('nsu-toggle-open');
     const labsToggle = document.getElementById('nsu-toggle-labs');
     const filterBtn = document.getElementById('nsu-btn-filter');
@@ -197,17 +190,38 @@
     const exportBtn = document.getElementById('nsu-btn-export-csv');
     const copyBtn = document.getElementById('nsu-btn-copy');
 
+    const updateClearBtnVisibility = () => {
+      if (!clearInputBtn) return;
+      if (searchInput.value.trim().length > 0) clearInputBtn.classList.add('visible');
+      else clearInputBtn.classList.remove('visible');
+    };
+
     // Debounced live typing
     let debounceTimer = null;
     const triggerDebouncedFilter = () => {
+      updateClearBtnVisibility();
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         applyFilterFromUI();
       }, 300);
     };
 
-    courseInput.addEventListener('input', triggerDebouncedFilter);
-    facultyInput.addEventListener('input', triggerDebouncedFilter);
+    searchInput.addEventListener('input', triggerDebouncedFilter);
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        clearTimeout(debounceTimer);
+        if (filterShortlistedOnly) toggleShowShortlisted(false);
+        applyFilterFromUI();
+      }
+    });
+    if (clearInputBtn) {
+      clearInputBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        updateClearBtnVisibility();
+        applyFilterFromUI();
+        searchInput.focus();
+      });
+    }
     openToggle.addEventListener('change', () => applyFilterFromUI());
     labsToggle.addEventListener('change', () => applyFilterFromUI());
     const toggleShortlistBtn = document.getElementById('nsu-btn-toggle-shortlist');
@@ -223,8 +237,8 @@
     });
 
     resetBtn.addEventListener('click', () => {
-      courseInput.value = '';
-      facultyInput.value = '';
+      searchInput.value = '';
+      updateClearBtnVisibility();
       openToggle.checked = false;
       labsToggle.checked = true;
       if (filterShortlistedOnly) {
@@ -243,19 +257,12 @@
       openShortlistBtn.addEventListener('click', openScheduleModal);
     }
 
-    // Clickable quick chips
-    document.querySelectorAll('.nsu-chip[data-course]').forEach((chip) => {
+    // Clickable quick chips (both courses & faculties add into unified search bar)
+    document.querySelectorAll('.nsu-chip[data-token]').forEach((chip) => {
       chip.addEventListener('click', () => {
-        const val = chip.getAttribute('data-course');
-        addTokenToInput(courseInput, val);
-        applyFilterFromUI();
-      });
-    });
-
-    document.querySelectorAll('.nsu-chip[data-faculty]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const val = chip.getAttribute('data-faculty');
-        addTokenToInput(facultyInput, val);
+        const val = chip.getAttribute('data-token');
+        addTokenToInput(searchInput, val);
+        updateClearBtnVisibility();
         applyFilterFromUI();
       });
     });
@@ -281,24 +288,168 @@
       .filter(Boolean);
   }
 
+  function buildDatasetLookup(rows) {
+    const courseCodes = new Set();
+    const faculties = new Set();
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const rawC = Array.isArray(r) ? (r[1] || '') : (r.course || '');
+      const rawF = Array.isArray(r) ? (r[3] || '') : (r.faculty || '');
+      const c = rawC.toString().trim().toUpperCase();
+      const f = rawF.toString().trim().toUpperCase();
+      if (c) {
+        courseCodes.add(c);
+        c.split('/').forEach(part => {
+          const clean = part.trim();
+          if (clean) courseCodes.add(clean);
+        });
+      }
+      if (f) faculties.add(f);
+    }
+    return { courseCodes, faculties };
+  }
+
+  function getDatasetLookup() {
+    if (datasetLookupCache) return datasetLookupCache;
+    if (dataTableInstance) {
+      datasetLookupCache = buildDatasetLookup(dataTableInstance.rows().data());
+      return datasetLookupCache;
+    }
+    return { courseCodes: new Set(), faculties: new Set() };
+  }
+
+  function courseMatchesToken(courseCol, token, includeLabs) {
+    if (/^\d+$/.test(token)) {
+      return courseCol.includes(token);
+    }
+    if (!/\d/.test(token)) {
+      const matchesPrefix = courseCol.startsWith(token) || courseCol.includes('/' + token);
+      if (!matchesPrefix) return false;
+      if (!includeLabs && courseCol.endsWith('L') && courseCol.length > 3) {
+        return false;
+      }
+      return true;
+    }
+    if (includeLabs) {
+      return courseCol === token || courseCol.startsWith(token) || courseCol.includes('/' + token) || courseCol.includes(token + '/');
+    }
+    return courseCol === token || courseCol.includes('/' + token) || courseCol.includes(token + '/');
+  }
+
+  function facultyMatchesToken(facultyCol, token) {
+    return facultyCol === token || facultyCol.includes(token);
+  }
+
+  function parseUnifiedQuery(rawQuery, lookup) {
+    const tokens = parseTokens(rawQuery);
+    const courseTokens = [];
+    const facultyTokens = [];
+    const eitherTokens = [];
+    const pairTokens = [];
+
+    const courseArr = lookup ? Array.from(lookup.courseCodes) : [];
+    const facultyArr = lookup ? Array.from(lookup.faculties) : [];
+
+    tokens.forEach(t => {
+      if (t.includes(':')) {
+        const parts = t.split(':');
+        const c = (parts[0] || '').trim();
+        const f = (parts[1] || '').trim();
+        if (c && f) {
+          pairTokens.push({ course: c, faculty: f });
+          return;
+        }
+        if (c) {
+          courseTokens.push(c);
+          return;
+        }
+        if (f) {
+          facultyTokens.push(f);
+          return;
+        }
+      }
+
+      if (/\d/.test(t)) {
+        courseTokens.push(t);
+        return;
+      }
+
+      const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const deptDigitPattern = new RegExp('(?:^|/)' + escaped + '\\d');
+      const isCoursePrefix = courseArr.some(c => c === t || deptDigitPattern.test(c));
+      const facultyWordPattern = new RegExp('(?:^|\\b)' + escaped + '(?:\\b|$)');
+      const isFacultyMatch = isCoursePrefix
+        ? facultyArr.some(f => f === t || facultyWordPattern.test(f))
+        : facultyArr.some(f => f === t || f.includes(t));
+
+      if (isCoursePrefix && !isFacultyMatch) {
+        courseTokens.push(t);
+      } else if (isFacultyMatch && !isCoursePrefix) {
+        facultyTokens.push(t);
+      } else {
+        eitherTokens.push(t);
+      }
+    });
+
+    return { courseTokens, facultyTokens, eitherTokens, pairTokens };
+  }
+
+  function rowMatchesUnifiedFilter(courseCol, facultyCol, parsed, includeLabs) {
+    const { courseTokens, facultyTokens, eitherTokens, pairTokens } = parsed;
+
+    const matchStandard = () => {
+      const hasCourses = courseTokens.length > 0;
+      const hasFaculties = facultyTokens.length > 0;
+      const hasEither = eitherTokens.length > 0;
+      if (!hasCourses && !hasFaculties && !hasEither) return false;
+
+      const cMatch = hasCourses ? courseTokens.some(c => courseMatchesToken(courseCol, c, includeLabs)) : true;
+      const fMatch = hasFaculties ? facultyTokens.some(f => facultyMatchesToken(facultyCol, f)) : true;
+      const eMatch = hasEither ? eitherTokens.some(t => courseMatchesToken(courseCol, t, includeLabs) || facultyMatchesToken(facultyCol, t)) : true;
+
+      return cMatch && fMatch && eMatch;
+    };
+
+    const matchPairs = () => {
+      return pairTokens.some(p =>
+        courseMatchesToken(courseCol, p.course, includeLabs) &&
+        facultyMatchesToken(facultyCol, p.faculty)
+      );
+    };
+
+    const hasStd = courseTokens.length > 0 || facultyTokens.length > 0 || eitherTokens.length > 0;
+    const hasPairs = pairTokens.length > 0;
+
+    if (hasStd && hasPairs) return matchStandard() || matchPairs();
+    if (hasPairs) return matchPairs();
+    if (hasStd) return matchStandard();
+    return true;
+  }
+
   function applyFilterFromUI() {
-    const courseVal = document.getElementById('nsu-input-courses').value;
-    const facultyVal = document.getElementById('nsu-input-faculties').value;
+    const searchVal = document.getElementById('nsu-input-search').value;
     const openVal = document.getElementById('nsu-toggle-open').checked;
     const labsVal = document.getElementById('nsu-toggle-labs').checked;
 
-    filterState.courses = parseTokens(courseVal);
-    filterState.faculties = parseTokens(facultyVal);
+    filterState.query = searchVal;
+    filterState.parsed = parseUnifiedQuery(searchVal, getDatasetLookup());
     filterState.openOnly = openVal;
     filterState.includeLabs = labsVal;
 
-    customSearchFilterActive = (filterState.courses.length > 0 || filterState.faculties.length > 0 || filterState.openOnly);
+    const hasQueryTokens =
+      filterState.parsed.courseTokens.length > 0 ||
+      filterState.parsed.facultyTokens.length > 0 ||
+      filterState.parsed.eitherTokens.length > 0 ||
+      filterState.parsed.pairTokens.length > 0;
+
+    customSearchFilterActive = (hasQueryTokens || filterState.openOnly);
 
     saveState();
 
     if (dataTableInstance) {
-      // If actively searching courses or faculties, show all matching rows on one page for convenience
-      if (filterShortlistedOnly || filterState.courses.length > 0 || filterState.faculties.length > 0) {
+      // If actively searching, show all matching rows on one page for convenience
+      if (filterShortlistedOnly || hasQueryTokens) {
         dataTableInstance.page.len(-1); // Show all matching rows
       } else {
         dataTableInstance.page.len(50); // Default pagination
@@ -361,7 +512,12 @@
       if (filterShortlistedOnly) {
         dataTableInstance.page.len(-1); // Show all shortlisted courses on 1 page
       } else {
-        if (filterState.courses.length > 0 || filterState.faculties.length > 0) {
+        const p = filterState.parsed || {};
+        const hasQueryTokens = (p.courseTokens && p.courseTokens.length > 0) ||
+          (p.facultyTokens && p.facultyTokens.length > 0) ||
+          (p.eitherTokens && p.eitherTokens.length > 0) ||
+          (p.pairTokens && p.pairTokens.length > 0);
+        if (hasQueryTokens) {
           dataTableInstance.page.len(-1);
         } else {
           dataTableInstance.page.len(50);
@@ -432,38 +588,7 @@
         }
       }
 
-      // Check Course Match
-      let courseMatches = true;
-      if (filterState.courses.length > 0) {
-        courseMatches = filterState.courses.some(c => {
-          if (filterState.includeLabs) {
-            // Check if exact match, or starts with term (e.g. CSE115 -> CSE115 or CSE115L), or term in cross-listed (e.g. MAT483 in AMCS510/MAT483)
-            return courseCol === c || courseCol.startsWith(c) || courseCol.includes('/' + c) || courseCol.includes(c + '/');
-          } else {
-            // Strict match
-            return courseCol === c || courseCol.includes('/' + c) || courseCol.includes(c + '/');
-          }
-        });
-      }
-
-      // Check Faculty Match
-      let facultyMatches = true;
-      if (filterState.faculties.length > 0) {
-        facultyMatches = filterState.faculties.some(f => {
-          return facultyCol === f || facultyCol.includes(f);
-        });
-      }
-
-      // Combine conditions
-      if (filterState.courses.length > 0 && filterState.faculties.length > 0) {
-        return courseMatches && facultyMatches;
-      } else if (filterState.courses.length > 0) {
-        return courseMatches;
-      } else if (filterState.faculties.length > 0) {
-        return facultyMatches;
-      }
-
-      return true;
+      return rowMatchesUnifiedFilter(courseCol, facultyCol, filterState.parsed, filterState.includeLabs);
     });
   }
 
@@ -677,9 +802,9 @@
 
   function saveState() {
     try {
+      const searchEl = document.getElementById('nsu-input-search');
       localStorage.setItem('nsu_scraper_state', JSON.stringify({
-        courseText: document.getElementById('nsu-input-courses').value,
-        facultyText: document.getElementById('nsu-input-faculties').value,
+        searchText: searchEl ? searchEl.value : '',
         openOnly: document.getElementById('nsu-toggle-open').checked,
         includeLabs: document.getElementById('nsu-toggle-labs').checked
       }));
@@ -691,12 +816,23 @@
       const saved = localStorage.getItem('nsu_scraper_state');
       if (saved) {
         const state = JSON.parse(saved);
-        if (state.courseText) document.getElementById('nsu-input-courses').value = state.courseText;
-        if (state.facultyText) document.getElementById('nsu-input-faculties').value = state.facultyText;
+        const searchEl = document.getElementById('nsu-input-search');
+        const clearBtn = document.getElementById('nsu-btn-clear-input');
+        let restoredText = '';
+        if (state.searchText !== undefined) {
+          restoredText = state.searchText;
+        } else {
+          const parts = [state.courseText, state.facultyText].map(s => (s || '').trim()).filter(Boolean);
+          restoredText = parts.join(', ');
+        }
+        if (searchEl && restoredText) {
+          searchEl.value = restoredText;
+          if (clearBtn) clearBtn.classList.add('visible');
+        }
         if (state.openOnly !== undefined) document.getElementById('nsu-toggle-open').checked = state.openOnly;
         if (state.includeLabs !== undefined) document.getElementById('nsu-toggle-labs').checked = state.includeLabs;
 
-        if (state.courseText || state.facultyText || state.openOnly) {
+        if (restoredText || state.openOnly) {
           applyFilterFromUI();
         }
       }
@@ -707,10 +843,22 @@
     if (!event.data || event.data.source !== 'NSU_SCRAPER_BRIDGE') return;
 
     if (event.data.type === 'APPLY_FILTER') {
-      const { courses, faculties, openOnly } = event.data.payload;
-      if (courses !== undefined) document.getElementById('nsu-input-courses').value = courses;
-      if (faculties !== undefined) document.getElementById('nsu-input-faculties').value = faculties;
+      const { query, courses, faculties, openOnly, includeLabs } = event.data.payload;
+      const searchEl = document.getElementById('nsu-input-search');
+      const clearBtn = document.getElementById('nsu-btn-clear-input');
+      let nextText = query;
+      if (nextText === undefined) {
+        nextText = [courses, faculties].map(s => (s || '').trim()).filter(Boolean).join(', ');
+      }
+      if (searchEl && nextText !== undefined) {
+        searchEl.value = nextText;
+        if (clearBtn) {
+          if (nextText.trim()) clearBtn.classList.add('visible');
+          else clearBtn.classList.remove('visible');
+        }
+      }
       if (openOnly !== undefined) document.getElementById('nsu-toggle-open').checked = openOnly;
+      if (includeLabs !== undefined) document.getElementById('nsu-toggle-labs').checked = includeLabs;
       applyFilterFromUI();
       showToast('Filter updated from extension popup!');
     } else if (event.data.type === 'OPEN_SCHEDULE_MODAL') {

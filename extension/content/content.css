@@ -77,18 +77,18 @@
   border: 1px solid #ffc1ba;
 }
 
-/* Filter controls grid */
+/* Unified Search Bar */
 .nsu-filter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   margin-bottom: 14px;
 }
 
 .nsu-input-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .nsu-input-group label {
@@ -97,11 +97,13 @@
   color: #333333;
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .nsu-input-hint {
   font-size: 0.75rem;
-  color: #888888;
+  color: #64748b;
   font-weight: 400;
 }
 
@@ -113,14 +115,41 @@
 
 .nsu-input-wrapper input[type="text"] {
   width: 100%;
-  padding: 9px 12px;
+  padding: 10px 36px 10px 14px;
   border: 1.5px solid #cbd5e1;
-  border-radius: 6px;
-  font-size: 0.92rem;
+  border-radius: 7px;
+  font-size: 0.94rem;
   color: #1e293b;
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
   background: #f8fafc;
+}
+
+.nsu-input-clear {
+  position: absolute;
+  right: 10px;
+  background: #e2e8f0;
+  border: none;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.nsu-input-clear:hover {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
+.nsu-input-clear.visible {
+  display: inline-flex;
 }
 
 .nsu-input-wrapper input[type="text"]:focus {
@@ -132,19 +161,41 @@
 .nsu-quick-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
-  margin-top: 4px;
+  margin-top: 2px;
+}
+
+.nsu-chip-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-right: 2px;
+}
+
+.nsu-chip-sep {
+  color: #cbd5e1;
+  margin: 0 4px;
+  font-size: 0.8rem;
 }
 
 .nsu-chip {
   font-size: 0.72rem;
-  padding: 2px 7px;
+  padding: 2px 8px;
   background: #f1f5f9;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   cursor: pointer;
   color: #475569;
   transition: all 0.15s;
+}
+
+.nsu-chip-faculty {
+  background: #eff6ff;
+  border-color: #dbeafe;
+  color: #1e40af;
 }
 
 .nsu-chip:hover {

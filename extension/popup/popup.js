@@ -17,8 +17,7 @@
   const btnSyncTab = document.getElementById('btn-sync-tab');
   const btnOpenRds = document.getElementById('btn-open-rds');
 
-  const courseInput = document.getElementById('popup-course-input');
-  const facultyInput = document.getElementById('popup-faculty-input');
+  const searchInput = document.getElementById('popup-search-input');
   const toggleOpen = document.getElementById('popup-toggle-open');
   const toggleLabs = document.getElementById('popup-toggle-labs');
   const btnSearch = document.getElementById('btn-search');
@@ -39,7 +38,7 @@
     bindEvents();
 
     // Auto-search if user previously had inputs saved
-    if (courseInput.value.trim() || facultyInput.value.trim()) {
+    if (searchInput.value.trim()) {
       handleSearch();
     }
   });
@@ -71,10 +70,7 @@
     btnSearch.addEventListener('click', handleSearch);
     btnClear.addEventListener('click', handleClear);
 
-    courseInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') handleSearch();
-    });
-    facultyInput.addEventListener('keydown', (e) => {
+    searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleSearch();
     });
 
@@ -100,12 +96,12 @@
   }
 
   async function handleOpenScheduleBuilder() {
-    const coursesText = courseInput.value.trim();
+    const queryText = searchInput.value.trim();
     if (isNSUTab && activeTabId) {
       try {
         await chrome.tabs.sendMessage(activeTabId, {
           type: 'OPEN_SCHEDULE_MODAL',
-          payload: { courses: coursesText }
+          payload: { courses: queryText }
         });
         window.close(); // Focus active tab with open modal
       } catch (err) {
@@ -118,9 +114,13 @@
 
   async function restoreInputs() {
     try {
-      const data = await chrome.storage.local.get(['popup_courses', 'popup_faculties', 'popup_open_only', 'popup_labs']);
-      if (data.popup_courses) courseInput.value = data.popup_courses;
-      if (data.popup_faculties) facultyInput.value = data.popup_faculties;
+      const data = await chrome.storage.local.get(['popup_search', 'popup_courses', 'popup_faculties', 'popup_open_only', 'popup_labs']);
+      if (data.popup_search !== undefined) {
+        searchInput.value = data.popup_search;
+      } else {
+        const merged = [data.popup_courses, data.popup_faculties].map(s => (s || '').trim()).filter(Boolean).join(', ');
+        if (merged) searchInput.value = merged;
+      }
       if (data.popup_open_only !== undefined) toggleOpen.checked = data.popup_open_only;
       if (data.popup_labs !== undefined) toggleLabs.checked = data.popup_labs;
     } catch (e) {}
@@ -129,8 +129,7 @@
   async function saveInputs() {
     try {
       await chrome.storage.local.set({
-        popup_courses: courseInput.value.trim(),
-        popup_faculties: facultyInput.value.trim(),
+        popup_search: searchInput.value.trim(),
         popup_open_only: toggleOpen.checked,
         popup_labs: toggleLabs.checked
       });
@@ -153,9 +152,9 @@
       chrome.tabs.sendMessage(activeTabId, {
         type: 'APPLY_FILTER_TO_PAGE',
         payload: {
-          courses: courseInput.value.trim(),
-          faculties: facultyInput.value.trim(),
-          openOnly: toggleOpen.checked
+          query: searchInput.value.trim(),
+          openOnly: toggleOpen.checked,
+          includeLabs: toggleLabs.checked
         }
       }).catch(() => {});
     }
@@ -168,8 +167,7 @@
   }
 
   function handleClear() {
-    courseInput.value = '';
-    facultyInput.value = '';
+    searchInput.value = '';
     toggleOpen.checked = false;
     toggleLabs.checked = true;
     saveInputs();
@@ -177,7 +175,7 @@
     if (isNSUTab && activeTabId) {
       chrome.tabs.sendMessage(activeTabId, {
         type: 'APPLY_FILTER_TO_PAGE',
-        payload: { courses: '', faculties: '', openOnly: false }
+        payload: { query: '', openOnly: false, includeLabs: true }
       }).catch(() => {});
     }
 
@@ -194,9 +192,9 @@
       await chrome.tabs.sendMessage(activeTabId, {
         type: 'APPLY_FILTER_TO_PAGE',
         payload: {
-          courses: courseInput.value.trim(),
-          faculties: facultyInput.value.trim(),
-          openOnly: toggleOpen.checked
+          query: searchInput.value.trim(),
+          openOnly: toggleOpen.checked,
+          includeLabs: toggleLabs.checked
         }
       });
       showToast('Filters synced to live RDS table!');
@@ -273,13 +271,104 @@
     }
   }
 
+  function buildDatasetLookup(rows) {
+    const courseCodes = new Set();
+    const faculties = new Set();
+    rows.forEach(r => {
+      const c = (r.course || '').trim().toUpperCase();
+      const f = (r.faculty || '').trim().toUpperCase();
+      if (c) {
+        courseCodes.add(c);
+        c.split('/').forEach(part => {
+          const clean = part.trim();
+          if (clean) courseCodes.add(clean);
+        });
+      }
+      if (f) faculties.add(f);
+    });
+    return { courseCodes, faculties };
+  }
+
+  function courseMatchesToken(courseUpper, token, includeLabs) {
+    if (/^\d+$/.test(token)) {
+      return courseUpper.includes(token);
+    }
+    if (!/\d/.test(token)) {
+      const matchesPrefix = courseUpper.startsWith(token) || courseUpper.includes('/' + token);
+      if (!matchesPrefix) return false;
+      if (!includeLabs && courseUpper.endsWith('L') && courseUpper.length > 3) {
+        return false;
+      }
+      return true;
+    }
+    if (includeLabs) {
+      return courseUpper === token || courseUpper.startsWith(token) || courseUpper.includes('/' + token) || courseUpper.includes(token + '/');
+    }
+    return courseUpper === token || courseUpper.includes('/' + token) || courseUpper.includes(token + '/');
+  }
+
+  function facultyMatchesToken(facultyUpper, token) {
+    return facultyUpper === token || facultyUpper.includes(token);
+  }
+
+  function parseUnifiedQuery(rawQuery, lookup) {
+    const tokens = parseTokens(rawQuery);
+    const courseTokens = [];
+    const facultyTokens = [];
+    const eitherTokens = [];
+    const pairTokens = [];
+
+    const courseArr = Array.from(lookup.courseCodes);
+    const facultyArr = Array.from(lookup.faculties);
+
+    tokens.forEach(t => {
+      if (t.includes(':')) {
+        const parts = t.split(':');
+        const c = (parts[0] || '').trim();
+        const f = (parts[1] || '').trim();
+        if (c && f) {
+          pairTokens.push({ course: c, faculty: f });
+          return;
+        }
+        if (c) { courseTokens.push(c); return; }
+        if (f) { facultyTokens.push(f); return; }
+      }
+
+      if (/\d/.test(t)) {
+        courseTokens.push(t);
+        return;
+      }
+
+      const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const deptDigitPattern = new RegExp('(?:^|/)' + escaped + '\\d');
+      const isCoursePrefix = courseArr.some(c => c === t || deptDigitPattern.test(c));
+      const facultyWordPattern = new RegExp('(?:^|\\b)' + escaped + '(?:\\b|$)');
+      const isFacultyMatch = isCoursePrefix
+        ? facultyArr.some(f => f === t || facultyWordPattern.test(f))
+        : facultyArr.some(f => f === t || f.includes(t));
+
+      if (isCoursePrefix && !isFacultyMatch) {
+        courseTokens.push(t);
+      } else if (isFacultyMatch && !isCoursePrefix) {
+        facultyTokens.push(t);
+      } else {
+        eitherTokens.push(t);
+      }
+    });
+
+    return { courseTokens, facultyTokens, eitherTokens, pairTokens };
+  }
+
   function applyFilter() {
-    const courseTokens = parseTokens(courseInput.value);
-    const facultyTokens = parseTokens(facultyInput.value);
+    const queryText = searchInput.value.trim();
     const openOnly = toggleOpen.checked;
     const includeLabs = toggleLabs.checked;
 
-    if (courseTokens.length === 0 && facultyTokens.length === 0 && !openOnly) {
+    const lookup = buildDatasetLookup(cachedCourses);
+    const parsed = parseUnifiedQuery(queryText, lookup);
+    const hasQuery = parsed.courseTokens.length > 0 || parsed.facultyTokens.length > 0 || parsed.eitherTokens.length > 0 || parsed.pairTokens.length > 0;
+
+    if (!hasQuery && !openOnly) {
       // Don't show 3,000 items in tiny popup unless requested
       filteredResults = [];
       resultsHeader.style.display = 'none';
@@ -292,38 +381,38 @@
       const courseUpper = row.course.toUpperCase();
       const facultyUpper = row.faculty.toUpperCase();
 
-      // Open seats filter
       if (openOnly && row.seats <= 0) {
         return false;
       }
 
-      // Course filter
-      let courseMatch = true;
-      if (courseTokens.length > 0) {
-        courseMatch = courseTokens.some(c => {
-          if (includeLabs) {
-            return courseUpper === c || courseUpper.startsWith(c) || courseUpper.includes('/' + c) || courseUpper.includes(c + '/');
-          }
-          return courseUpper === c || courseUpper.includes('/' + c) || courseUpper.includes(c + '/');
-        });
-      }
+      if (!hasQuery) return true;
 
-      // Faculty filter
-      let facultyMatch = true;
-      if (facultyTokens.length > 0) {
-        facultyMatch = facultyTokens.some(f => {
-          return facultyUpper === f || facultyUpper.includes(f);
-        });
-      }
+      const matchStandard = () => {
+        const hasCourses = parsed.courseTokens.length > 0;
+        const hasFaculties = parsed.facultyTokens.length > 0;
+        const hasEither = parsed.eitherTokens.length > 0;
+        if (!hasCourses && !hasFaculties && !hasEither) return false;
 
-      // Combine conditions
-      if (courseTokens.length > 0 && facultyTokens.length > 0) {
-        return courseMatch && facultyMatch;
-      } else if (courseTokens.length > 0) {
-        return courseMatch;
-      } else if (facultyTokens.length > 0) {
-        return facultyMatch;
-      }
+        const cMatch = hasCourses ? parsed.courseTokens.some(c => courseMatchesToken(courseUpper, c, includeLabs)) : true;
+        const fMatch = hasFaculties ? parsed.facultyTokens.some(f => facultyMatchesToken(facultyUpper, f)) : true;
+        const eMatch = hasEither ? parsed.eitherTokens.some(t => courseMatchesToken(courseUpper, t, includeLabs) || facultyMatchesToken(facultyUpper, t)) : true;
+
+        return cMatch && fMatch && eMatch;
+      };
+
+      const matchPairs = () => {
+        return parsed.pairTokens.some(p =>
+          courseMatchesToken(courseUpper, p.course, includeLabs) &&
+          facultyMatchesToken(facultyUpper, p.faculty)
+        );
+      };
+
+      const hasStd = parsed.courseTokens.length > 0 || parsed.facultyTokens.length > 0 || parsed.eitherTokens.length > 0;
+      const hasPairs = parsed.pairTokens.length > 0;
+
+      if (hasStd && hasPairs) return matchStandard() || matchPairs();
+      if (hasPairs) return matchPairs();
+      if (hasStd) return matchStandard();
       return true;
     });
 
