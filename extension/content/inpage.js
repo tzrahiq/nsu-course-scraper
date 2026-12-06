@@ -20,6 +20,10 @@
   let activeShortlistPopover = null;
   let filterShortlistedOnly = false;
   let selectedFacultyPreferences = new Map(); // Course -> Set of selected faculty initials
+  let excludedCourses = new Set(); // Course codes temporarily excluded from routine generation
+  let favoriteSchedules = []; // Saved favourite schedules persisted in localStorage
+  let viewingFavorites = false;
+  let currentFavoriteIndex = 0;
 
   // Filter State
   const filterState = {
@@ -70,6 +74,8 @@
 
   function setupFilterExtension() {
     loadShortlist();
+    loadExcludedCourses();
+    loadFavorites();
     injectControlPanel();
     injectScheduleModal();
     registerDataTableFilter();
@@ -102,7 +108,7 @@
       <div class="nsu-panel-header">
         <div class="nsu-panel-title">
           <span>⚡ NSU Course Scraper & Quick Filter</span>
-          <span class="nsu-badge-version">v1.6</span>
+          <span class="nsu-badge-version">v1.7</span>
         </div>
         <div class="nsu-stats-bar" id="nsu-stats-bar">
           <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-open-shortlist">
@@ -960,6 +966,173 @@
     updateShortlistBadge();
   }
 
+  function loadExcludedCourses() {
+    try {
+      const saved = localStorage.getItem('nsu_excluded_courses_v1');
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) {
+          excludedCourses = new Set(arr.map(c => (c || '').toString().trim().toUpperCase()).filter(Boolean));
+        }
+      }
+    } catch (e) {}
+  }
+
+  function saveExcludedCourses() {
+    try {
+      localStorage.setItem('nsu_excluded_courses_v1', JSON.stringify(Array.from(excludedCourses)));
+    } catch (e) {}
+  }
+
+  function getScheduleSignature(schedule) {
+    if (!Array.isArray(schedule)) return '';
+    return schedule
+      .map(s => `${(s.course || '').trim().toUpperCase()}|${(s.section || '').toString().trim()}|${(s.faculty || '').trim().toUpperCase()}`)
+      .sort()
+      .join(';');
+  }
+
+  function enrichScheduleMetadata(sch) {
+    const days = new Set();
+    let allOpen = true;
+    let minSeats = 999;
+    sch.forEach(s => {
+      if (!s._slots) s._slots = parseTimeToSlots(s.time);
+      s._slots.forEach(sl => days.add(sl.day));
+      const seats = parseInt(s.seats, 10) || 0;
+      if (seats <= 0) allOpen = false;
+      if (seats < minSeats) minSeats = seats;
+    });
+    sch._daysCount = days.size;
+    sch._daysSet = days;
+    sch._allOpen = allOpen;
+    sch._minSeats = minSeats === 999 ? 0 : minSeats;
+    sch._finalClashes = findSameDayFinalPairs(sch);
+    sch._hasFinalClash = sch._finalClashes.length > 0;
+    return sch;
+  }
+
+  function loadFavorites() {
+    try {
+      const saved = localStorage.getItem('nsu_favorite_schedules_v1');
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) {
+          favoriteSchedules = arr.filter(f => f && Array.isArray(f.sections) && f.sections.length > 0).map(f => {
+            const sig = f.id || getScheduleSignature(f.sections);
+            const enriched = enrichScheduleMetadata(f.sections.map(s => ({ ...s })));
+            return {
+              id: sig,
+              name: f.name || buildDefaultFavoriteName(enriched),
+              savedAt: f.savedAt || Date.now(),
+              sections: enriched
+            };
+          });
+        }
+      }
+    } catch (e) {}
+    updateFavoriteCountUI();
+  }
+
+  function saveFavorites() {
+    try {
+      const serializable = favoriteSchedules.map(f => ({
+        id: f.id,
+        name: f.name,
+        savedAt: f.savedAt,
+        sections: f.sections.map(s => ({
+          serial: s.serial || '',
+          course: s.course,
+          section: s.section,
+          faculty: s.faculty,
+          time: s.time,
+          room: s.room,
+          seats: s.seats
+        }))
+      }));
+      localStorage.setItem('nsu_favorite_schedules_v1', JSON.stringify(serializable));
+    } catch (e) {}
+    updateFavoriteCountUI();
+  }
+
+  function buildDefaultFavoriteName(schedule) {
+    const theoryCodes = schedule
+      .filter(s => !isLabCourse(s.course))
+      .map(s => s.course);
+    const codes = theoryCodes.length > 0 ? theoryCodes : schedule.map(s => s.course);
+    const label = codes.slice(0, 4).join(', ') + (codes.length > 4 ? ` +${codes.length - 4}` : '');
+    const daysCount = schedule._daysCount !== undefined ? schedule._daysCount : 0;
+    return `${label} (${daysCount}d)`;
+  }
+
+  function isScheduleFavorited(schedule) {
+    if (!schedule || schedule.length === 0) return false;
+    const sig = getScheduleSignature(schedule);
+    return favoriteSchedules.some(f => f.id === sig);
+  }
+
+  function toggleFavoriteSchedule(schedule) {
+    if (!schedule || schedule.length === 0) return false;
+    const sig = getScheduleSignature(schedule);
+    const existingIdx = favoriteSchedules.findIndex(f => f.id === sig);
+
+    if (existingIdx !== -1) {
+      const removed = favoriteSchedules.splice(existingIdx, 1)[0];
+      saveFavorites();
+      showToast(`Removed "${removed.name}" from Favourites`);
+      if (viewingFavorites) {
+        if (favoriteSchedules.length === 0) {
+          viewingFavorites = false;
+          if (generatedSchedules.length > 0) {
+            displayCurrentSchedule();
+          } else {
+            document.getElementById('nsu-schedule-viewer').style.display = 'none';
+            document.getElementById('nsu-sched-placeholder').style.display = 'block';
+          }
+        } else {
+          if (currentFavoriteIndex >= favoriteSchedules.length) {
+            currentFavoriteIndex = favoriteSchedules.length - 1;
+          }
+          displayCurrentSchedule();
+        }
+      } else {
+        updateFavButtonUI();
+      }
+      return false;
+    } else {
+      const cloned = enrichScheduleMetadata(schedule.map(s => ({
+        serial: s.serial || '',
+        course: s.course,
+        section: s.section,
+        faculty: s.faculty,
+        time: s.time,
+        room: s.room,
+        seats: s.seats
+      })));
+      const entry = {
+        id: sig,
+        name: buildDefaultFavoriteName(cloned),
+        savedAt: Date.now(),
+        sections: cloned
+      };
+      favoriteSchedules.unshift(entry);
+      saveFavorites();
+      updateFavButtonUI();
+      showToast(`★ Saved routine "${entry.name}" to Favourites!`);
+      return true;
+    }
+  }
+
+  function updateFavoriteCountUI() {
+    const countEl = document.getElementById('nsu-fav-count');
+    if (countEl) countEl.textContent = favoriteSchedules.length;
+    const viewFavBtn = document.getElementById('nsu-btn-view-favorites');
+    if (viewFavBtn) {
+      if (viewingFavorites) viewFavBtn.classList.add('active');
+      else viewFavBtn.classList.remove('active');
+    }
+  }
+
   function updateShortlistBadge() {
     const badge = document.getElementById('nsu-shortlist-count');
     if (badge) {
@@ -1460,16 +1633,19 @@
               <!-- Rendered dynamically -->
             </div>
 
-            <!-- Specific Faculty Options Section -->
+            <!-- Modular Course & Faculty Options Section -->
             <div class="nsu-faculty-selection-box" id="nsu-faculty-selection-box" style="display:none;">
               <div class="nsu-faculty-selection-header">
                 <div class="nsu-faculty-header-title">
-                  <span>👨‍🏫 <strong>Specific Faculty Options:</strong></span>
-                  <span class="nsu-faculty-header-sub">Select which shortlisted faculties to include in your routine</span>
+                  <span>🎛️ <strong>Modular Course &amp; Faculty Options:</strong></span>
+                  <span class="nsu-faculty-header-sub" id="nsu-faculty-included-summary">Uncheck courses to exclude from this build without removing your shortlist</span>
                 </div>
                 <div class="nsu-faculty-header-actions">
+                  <button type="button" class="nsu-btn-text" id="nsu-btn-include-all-courses" title="Include all shortlisted courses in the routine build">
+                    ✅ Include All
+                  </button>
                   <button type="button" class="nsu-btn-text" id="nsu-btn-faculty-select-all" title="Reset all courses to include all their shortlisted faculties">
-                    ✨ Select All Faculties
+                    👨‍🏫 All Faculties
                   </button>
                 </div>
               </div>
@@ -1491,14 +1667,17 @@
               </div>
 
               <div class="nsu-actions">
+                <button type="button" class="nsu-btn nsu-btn-fav-view" id="nsu-btn-view-favorites" title="View your saved favourite routines">
+                  ★ Favourites (<span id="nsu-fav-count">0</span>)
+                </button>
                 <button type="button" class="nsu-btn nsu-btn-outline" id="nsu-btn-modal-view-table" title="View these shortlisted courses in the main table">
                   🔍 View in Table
                 </button>
                 <button type="button" class="nsu-btn nsu-btn-secondary" id="nsu-btn-clear-shortlist">
                   🗑️ Clear All
                 </button>
-                <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-generate-schedules" title="Generate clash-free routines using your chosen faculty preferences">
-                  ⚡ Generate with Selected Faculties
+                <button type="button" class="nsu-btn nsu-btn-amber" id="nsu-btn-generate-schedules" title="Generate clash-free routines using included courses & selected faculties">
+                  ⚡ Build Routine
                 </button>
               </div>
             </div>
@@ -1506,6 +1685,14 @@
 
           <!-- Schedule Viewer Area -->
           <div id="nsu-schedule-viewer" style="display:none; flex-direction:column; gap:12px;">
+            <!-- Saved Favourites Strip (visible when browsing favourites) -->
+            <div class="nsu-fav-strip" id="nsu-fav-strip" style="display:none;">
+              <div class="nsu-fav-pills" id="nsu-fav-pills"></div>
+              <button type="button" class="nsu-btn nsu-btn-secondary" id="nsu-btn-back-to-generated" style="padding:5px 10px; font-size:0.78rem;">
+                &larr; Back to Generated
+              </button>
+            </div>
+
             <!-- Navigator Bar -->
             <div class="nsu-schedule-nav-bar">
               <div class="nsu-nav-controls">
@@ -1519,6 +1706,9 @@
               </div>
 
               <div class="nsu-actions">
+                <button type="button" class="nsu-btn nsu-btn-fav" id="nsu-sched-fav-btn" title="Save or remove this routine from Favourites">
+                  ☆ Favourite
+                </button>
                 <button type="button" class="nsu-btn nsu-btn-success" id="nsu-sched-copy-codes" title="Copy course & section codes for advising">
                   📋 Copy for Advising
                 </button>
@@ -1624,6 +1814,16 @@
       });
     }
 
+    const includeAllCoursesBtn = document.getElementById('nsu-btn-include-all-courses');
+    if (includeAllCoursesBtn) {
+      includeAllCoursesBtn.addEventListener('click', () => {
+        excludedCourses.clear();
+        saveExcludedCourses();
+        renderFacultySelectionUI();
+        showToast('All shortlisted courses included!');
+      });
+    }
+
     const selectAllFacBtn = document.getElementById('nsu-btn-faculty-select-all');
     if (selectAllFacBtn) {
       selectAllFacBtn.addEventListener('click', () => {
@@ -1636,14 +1836,58 @@
       });
     }
 
+    const viewFavBtn = document.getElementById('nsu-btn-view-favorites');
+    if (viewFavBtn) {
+      viewFavBtn.addEventListener('click', () => {
+        if (viewingFavorites) {
+          viewingFavorites = false;
+          updateFavoriteCountUI();
+          if (generatedSchedules.length > 0) {
+            displayCurrentSchedule();
+          } else {
+            document.getElementById('nsu-schedule-viewer').style.display = 'none';
+            document.getElementById('nsu-sched-placeholder').style.display = 'block';
+          }
+          return;
+        }
+        if (favoriteSchedules.length === 0) {
+          showToast('No favourite routines saved yet! Build a routine and click "☆ Favourite".');
+          return;
+        }
+        viewingFavorites = true;
+        currentFavoriteIndex = 0;
+        document.getElementById('nsu-sched-placeholder').style.display = 'none';
+        document.getElementById('nsu-schedule-viewer').style.display = 'flex';
+        displayCurrentSchedule();
+      });
+    }
+
+    const backToGenBtn = document.getElementById('nsu-btn-back-to-generated');
+    if (backToGenBtn) {
+      backToGenBtn.addEventListener('click', () => {
+        viewingFavorites = false;
+        updateFavoriteCountUI();
+        if (generatedSchedules.length > 0) {
+          displayCurrentSchedule();
+        } else {
+          document.getElementById('nsu-schedule-viewer').style.display = 'none';
+          document.getElementById('nsu-sched-placeholder').style.display = 'block';
+        }
+      });
+    }
+
     document.getElementById('nsu-btn-clear-shortlist').addEventListener('click', () => {
       shortlistedItems.clear();
       selectedFacultyPreferences.clear();
+      excludedCourses.clear();
+      saveExcludedCourses();
       saveShortlist();
       decorateSeatsBadges();
       renderShortlistChips();
-      document.getElementById('nsu-schedule-viewer').style.display = 'none';
-      document.getElementById('nsu-sched-placeholder').style.display = 'block';
+      if (!viewingFavorites) {
+        document.getElementById('nsu-schedule-viewer').style.display = 'none';
+        document.getElementById('nsu-sched-placeholder').style.display = 'block';
+      }
       showToast('Shortlist cleared');
     });
 
@@ -1652,22 +1896,40 @@
     });
 
     document.getElementById('nsu-sched-prev').addEventListener('click', () => {
-      if (currentScheduleIndex > 0) {
+      if (viewingFavorites) {
+        if (currentFavoriteIndex > 0) {
+          currentFavoriteIndex--;
+          displayCurrentSchedule();
+        }
+      } else if (currentScheduleIndex > 0) {
         currentScheduleIndex--;
         displayCurrentSchedule();
       }
     });
 
     document.getElementById('nsu-sched-next').addEventListener('click', () => {
-      if (currentScheduleIndex < generatedSchedules.length - 1) {
+      if (viewingFavorites) {
+        if (currentFavoriteIndex < favoriteSchedules.length - 1) {
+          currentFavoriteIndex++;
+          displayCurrentSchedule();
+        }
+      } else if (currentScheduleIndex < generatedSchedules.length - 1) {
         currentScheduleIndex++;
         displayCurrentSchedule();
       }
     });
 
+    const schedFavBtn = document.getElementById('nsu-sched-fav-btn');
+    if (schedFavBtn) {
+      schedFavBtn.addEventListener('click', () => {
+        const activeSch = getActiveViewedSchedule();
+        if (activeSch) toggleFavoriteSchedule(activeSch);
+      });
+    }
+
     document.getElementById('nsu-sched-copy-codes').addEventListener('click', () => {
-      if (!generatedSchedules[currentScheduleIndex]) return;
-      const sch = generatedSchedules[currentScheduleIndex];
+      const sch = getActiveViewedSchedule();
+      if (!sch) return;
       const text = sch.map(s => `${s.course}.${s.section} (${s.faculty})`).join(', ');
       navigator.clipboard.writeText(text).then(() => {
         showToast('📋 Copied advising codes to clipboard!');
@@ -1675,8 +1937,9 @@
     });
 
     document.getElementById('nsu-sched-export-csv').addEventListener('click', () => {
-      if (!generatedSchedules[currentScheduleIndex]) return;
-      exportSingleScheduleCSV(generatedSchedules[currentScheduleIndex]);
+      const sch = getActiveViewedSchedule();
+      if (!sch) return;
+      exportSingleScheduleCSV(sch);
     });
 
     const chkAvoid = document.getElementById('nsu-sched-avoid-finals');
@@ -1696,6 +1959,7 @@
     injectScheduleModal();
     renderShortlistChips();
     renderFacultySelectionUI();
+    updateFavoriteCountUI();
     const modal = document.getElementById('nsu-schedule-modal');
     if (modal) modal.classList.add('open');
   }
@@ -1781,10 +2045,31 @@
       }
     }
 
+    let excludedModified = false;
+    for (const c of Array.from(excludedCourses)) {
+      if (!displayCourses.has(c)) {
+        excludedCourses.delete(c);
+        excludedModified = true;
+      }
+    }
+    if (excludedModified) saveExcludedCourses();
+
+    const totalCount = displayCourses.size;
+    let includedCount = 0;
+    displayCourses.forEach((_, c) => {
+      if (!excludedCourses.has(c)) includedCount++;
+    });
+
+    const summaryEl = document.getElementById('nsu-faculty-included-summary');
+    if (summaryEl) {
+      summaryEl.textContent = `Building with ${includedCount} of ${totalCount} shortlisted course${totalCount > 1 ? 's' : ''} (uncheck a course to exclude it)`;
+    }
+
     let html = '';
     displayCourses.forEach((info, course) => {
       const facList = Array.from(info.faculties).sort();
       const selectedSet = selectedFacultyPreferences.get(course) || new Set(facList);
+      const isIncluded = !excludedCourses.has(course);
 
       let dropdownVal = '__ALL__';
       if (selectedSet.size === facList.length) {
@@ -1796,17 +2081,21 @@
       }
 
       html += `
-        <div class="nsu-faculty-course-card" data-course="${escapeHTML(course)}">
+        <div class="nsu-faculty-course-card ${isIncluded ? '' : 'excluded'}" data-course="${escapeHTML(course)}">
           <div class="nsu-faculty-course-badge-wrap">
-            <span class="nsu-course-badge">${escapeHTML(course)}</span>
+            <label class="nsu-course-include-toggle" title="${isIncluded ? 'Uncheck to exclude ' + escapeHTML(course) + ' from this routine build' : 'Check to include ' + escapeHTML(course) + ' in this routine build'}">
+              <input type="checkbox" class="nsu-course-include-chk" data-course="${escapeHTML(course)}" ${isIncluded ? 'checked' : ''} />
+              <span class="nsu-course-badge">${escapeHTML(course)}</span>
+            </label>
             ${info.linkedLabCode ? `<span class="nsu-lab-badge">+ ${escapeHTML(info.linkedLabCode)}</span>` : ''}
             <span class="nsu-faculty-count-badge">${facList.length} faculty option${facList.length > 1 ? 's' : ''}</span>
+            ${isIncluded ? '' : '<span class="nsu-course-excluded-tag">Excluded</span>'}
           </div>
 
           <div class="nsu-faculty-control-group">
             <div class="nsu-faculty-select-wrap">
               <label class="nsu-faculty-label">Faculty:</label>
-              <select class="nsu-faculty-dropdown" data-course="${escapeHTML(course)}">
+              <select class="nsu-faculty-dropdown" data-course="${escapeHTML(course)}" ${isIncluded ? '' : 'disabled'}>
                 <option value="__ALL__" ${dropdownVal === '__ALL__' ? 'selected' : ''}>✨ Any Shortlisted (${facList.join(', ')})</option>
                 ${facList.map(f => `
                   <option value="${escapeHTML(f)}" ${dropdownVal === f ? 'selected' : ''}>👨‍🏫 Only ${escapeHTML(f)}</option>
@@ -1820,7 +2109,7 @@
                 const isChecked = selectedSet.has(f);
                 return `
                   <label class="nsu-faculty-pill ${isChecked ? 'active' : ''}" title="Include ${escapeHTML(f)} for ${escapeHTML(course)}">
-                    <input type="checkbox" data-course="${escapeHTML(course)}" data-faculty="${escapeHTML(f)}" ${isChecked ? 'checked' : ''} />
+                    <input type="checkbox" class="nsu-faculty-pill-chk" data-course="${escapeHTML(course)}" data-faculty="${escapeHTML(f)}" ${isChecked ? 'checked' : ''} ${isIncluded ? '' : 'disabled'} />
                     <span>${escapeHTML(f)}</span>
                   </label>
                 `;
@@ -1832,6 +2121,22 @@
     });
 
     grid.innerHTML = html;
+
+    // Bind course include/exclude checkbox events
+    grid.querySelectorAll('.nsu-course-include-chk').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const course = chk.getAttribute('data-course');
+        if (chk.checked) {
+          excludedCourses.delete(course);
+          showToast(`Included ${course} in routine builder`);
+        } else {
+          excludedCourses.add(course);
+          showToast(`Excluded ${course} from routine builder (shortlist kept)`);
+        }
+        saveExcludedCourses();
+        renderFacultySelectionUI();
+      });
+    });
 
     // Bind dropdown change events
     grid.querySelectorAll('.nsu-faculty-dropdown').forEach(select => {
@@ -1861,7 +2166,7 @@
         // Sync pills
         const card = grid.querySelector(`.nsu-faculty-course-card[data-course="${CSS.escape(course)}"]`);
         if (card) {
-          card.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+          card.querySelectorAll('.nsu-faculty-pill-chk').forEach(chk => {
             const f = chk.getAttribute('data-faculty');
             chk.checked = selectedSet.has(f);
             const pillLabel = chk.closest('.nsu-faculty-pill');
@@ -1874,8 +2179,8 @@
       });
     });
 
-    // Bind checkbox change events
-    grid.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+    // Bind faculty checkbox change events
+    grid.querySelectorAll('.nsu-faculty-pill-chk').forEach(chk => {
       chk.addEventListener('change', () => {
         const course = chk.getAttribute('data-course');
         const fac = chk.getAttribute('data-faculty');
@@ -2207,6 +2512,9 @@
       }
 
       const courseCode = (item.course || '').trim().toUpperCase();
+      if (excludedCourses.has(courseCode)) {
+        return; // Excluded modularly by user for this routine build
+      }
       const fac = (item.faculty || '').trim().toUpperCase();
       const prefs = selectedFacultyPreferences.get(courseCode);
 
@@ -2225,9 +2533,12 @@
     });
 
     if (activeItems.length === 0) {
-      showToast('No courses match your selected faculty preferences! Please select at least one faculty.');
+      showToast('All shortlisted courses are excluded! Check at least one course to build a routine.');
       return;
     }
+
+    viewingFavorites = false;
+    updateFavoriteCountUI();
 
     // Group active items by course code -> Array of rules
     const courseItemsMap = new Map();
@@ -2320,22 +2631,7 @@
     }
 
     // Sort schedules
-    validSchedules.forEach(sch => {
-      const days = new Set();
-      let allOpen = true;
-      let minSeats = 999;
-      sch.forEach(s => {
-        s._slots.forEach(sl => days.add(sl.day));
-        if (s.seats <= 0) allOpen = false;
-        if (s.seats < minSeats) minSeats = s.seats;
-      });
-      sch._daysCount = days.size;
-      sch._daysSet = days;
-      sch._allOpen = allOpen;
-      sch._minSeats = minSeats === 999 ? 0 : minSeats;
-      sch._finalClashes = findSameDayFinalPairs(sch);
-      sch._hasFinalClash = sch._finalClashes.length > 0;
-    });
+    validSchedules.forEach(sch => enrichScheduleMetadata(sch));
 
     validSchedules.sort((a, b) => {
       if (a._allOpen !== b._allOpen) return a._allOpen ? -1 : 1;
@@ -2346,6 +2642,8 @@
 
     generatedSchedules = validSchedules;
     currentScheduleIndex = 0;
+    viewingFavorites = false;
+    updateFavoriteCountUI();
 
     document.getElementById('nsu-sched-placeholder').style.display = 'none';
     document.getElementById('nsu-schedule-viewer').style.display = 'flex';
@@ -2353,13 +2651,116 @@
     showToast(`⚡ Generated ${validSchedules.length} conflict-free schedule(s)!`);
   }
 
+  function getActiveViewedSchedule() {
+    if (viewingFavorites) {
+      return favoriteSchedules[currentFavoriteIndex] ? favoriteSchedules[currentFavoriteIndex].sections : null;
+    }
+    return generatedSchedules[currentScheduleIndex] || null;
+  }
+
+  function updateFavButtonUI() {
+    const favBtn = document.getElementById('nsu-sched-fav-btn');
+    if (!favBtn) return;
+    const sch = getActiveViewedSchedule();
+    const isFav = isScheduleFavorited(sch);
+    if (isFav) {
+      favBtn.classList.add('active');
+      favBtn.textContent = '★ Favourited';
+      favBtn.title = 'Click to remove this routine from Favourites';
+    } else {
+      favBtn.classList.remove('active');
+      favBtn.textContent = '☆ Favourite';
+      favBtn.title = 'Save this routine to Favourites';
+    }
+  }
+
+  function renderFavoritesStrip() {
+    const stripEl = document.getElementById('nsu-fav-strip');
+    const pillsEl = document.getElementById('nsu-fav-pills');
+    const backBtn = document.getElementById('nsu-btn-back-to-generated');
+    if (!stripEl || !pillsEl) return;
+
+    if (!viewingFavorites) {
+      stripEl.style.display = 'none';
+      return;
+    }
+
+    stripEl.style.display = 'flex';
+    if (backBtn) {
+      backBtn.style.display = generatedSchedules.length > 0 ? 'inline-flex' : 'none';
+    }
+
+    let html = '<span style="font-size:0.78rem; font-weight:700; color:#9f1239; margin-right:4px;">★ Saved Favourites:</span>';
+    favoriteSchedules.forEach((fav, idx) => {
+      const isActive = idx === currentFavoriteIndex;
+      html += `
+        <span class="nsu-fav-pill ${isActive ? 'active' : ''}" data-fav-idx="${idx}">
+          <span class="nsu-fav-pill-name">${escapeHTML(fav.name)}</span>
+          <button type="button" class="nsu-fav-pill-action" data-fav-rename="${idx}" title="Rename routine">✏️</button>
+          <button type="button" class="nsu-fav-pill-action" data-fav-del="${idx}" title="Delete from favourites">&times;</button>
+        </span>
+      `;
+    });
+    pillsEl.innerHTML = html;
+
+    pillsEl.querySelectorAll('.nsu-fav-pill').forEach(pill => {
+      pill.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const idx = parseInt(pill.getAttribute('data-fav-idx'), 10);
+        if (!isNaN(idx) && favoriteSchedules[idx]) {
+          currentFavoriteIndex = idx;
+          displayCurrentSchedule();
+        }
+      });
+    });
+
+    pillsEl.querySelectorAll('button[data-fav-rename]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = parseInt(btn.getAttribute('data-fav-rename'), 10);
+        const fav = favoriteSchedules[idx];
+        if (!fav) return;
+        const nextName = window.prompt('Rename favourite routine:', fav.name);
+        if (nextName !== null && nextName.trim()) {
+          fav.name = nextName.trim();
+          saveFavorites();
+          displayCurrentSchedule();
+        }
+      });
+    });
+
+    pillsEl.querySelectorAll('button[data-fav-del]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = parseInt(btn.getAttribute('data-fav-del'), 10);
+        if (favoriteSchedules[idx]) {
+          toggleFavoriteSchedule(favoriteSchedules[idx].sections);
+        }
+      });
+    });
+  }
+
   function displayCurrentSchedule() {
-    if (!generatedSchedules[currentScheduleIndex]) return;
-    const sch = generatedSchedules[currentScheduleIndex];
-    const total = generatedSchedules.length;
+    const sch = getActiveViewedSchedule();
+    if (!sch) return;
+
+    const total = viewingFavorites ? favoriteSchedules.length : generatedSchedules.length;
+    const idx = viewingFavorites ? currentFavoriteIndex : currentScheduleIndex;
 
     // Update Nav
-    document.getElementById('nsu-sched-counter').textContent = `Schedule ${currentScheduleIndex + 1} of ${total}`;
+    const counterEl = document.getElementById('nsu-sched-counter');
+    if (counterEl) {
+      if (viewingFavorites) {
+        const favObj = favoriteSchedules[currentFavoriteIndex];
+        counterEl.textContent = `★ Favourite ${idx + 1} of ${total}${favObj ? ' — ' + favObj.name : ''}`;
+      } else {
+        counterEl.textContent = `Schedule ${idx + 1} of ${total}`;
+      }
+    }
+
+    renderFavoritesStrip();
+    updateFavoriteCountUI();
+    updateFavButtonUI();
 
     const tagsEl = document.getElementById('nsu-sched-tags');
     const daysArr = DAYS_ORDER.filter(d => sch._daysSet.has(d)).map(d => DAY_NAMES[d].slice(0, 3));
@@ -2501,10 +2902,11 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nsu_routine_schedule_${currentScheduleIndex + 1}.csv`;
+    const idxLabel = viewingFavorites ? `fav_${currentFavoriteIndex + 1}` : `${currentScheduleIndex + 1}`;
+    a.download = `nsu_routine_schedule_${idxLabel}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Downloaded Schedule #${currentScheduleIndex + 1} CSV!`);
+    showToast(`Downloaded Schedule CSV!`);
   }
 
   function escapeHTML(str) {

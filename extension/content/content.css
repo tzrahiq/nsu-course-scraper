@@ -879,6 +879,56 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+  transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.nsu-faculty-course-card.excluded {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  opacity: 0.72;
+}
+
+.nsu-faculty-course-card.excluded .nsu-course-badge {
+  background: #64748b;
+  text-decoration: line-through;
+}
+
+.nsu-faculty-course-card.excluded .nsu-faculty-control-group {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.nsu-course-include-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.nsu-course-include-chk {
+  width: 15px;
+  height: 15px;
+  accent-color: #003e7e;
+  cursor: pointer;
+  margin: 0;
+}
+
+.nsu-course-excluded-tag {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.nsu-faculty-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .nsu-faculty-course-badge-wrap {
@@ -1213,6 +1263,107 @@
   padding: 7px 10px;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
+}
+
+/* Favourite Schedule Buttons & Saved Strip */
+.nsu-btn-fav {
+  background: #fff1f2;
+  color: #be123c;
+  border: 1.5px solid #fda4af;
+  font-weight: 700;
+}
+
+.nsu-btn-fav:hover {
+  background: #ffe4e6;
+  border-color: #fb7185;
+}
+
+.nsu-btn-fav.active {
+  background: #e11d48;
+  color: #ffffff;
+  border-color: #be123c;
+  box-shadow: 0 2px 6px rgba(225, 29, 72, 0.28);
+}
+
+.nsu-btn-fav.active:hover {
+  background: #be123c;
+}
+
+.nsu-btn-fav-view {
+  background: #fff1f2;
+  color: #9f1239;
+  border: 1.5px solid #fda4af;
+}
+
+.nsu-btn-fav-view:hover {
+  background: #ffe4e6;
+}
+
+.nsu-btn-fav-view.active {
+  background: #be123c;
+  color: #ffffff;
+  border-color: #9f1239;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.25);
+}
+
+.nsu-fav-strip {
+  background: #fff1f2;
+  border: 1.5px solid #fecdd3;
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nsu-fav-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.nsu-fav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #ffffff;
+  border: 1.5px solid #fda4af;
+  color: #9f1239;
+  border-radius: 16px;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.nsu-fav-pill:hover {
+  background: #ffe4e6;
+}
+
+.nsu-fav-pill.active {
+  background: #e11d48;
+  color: #ffffff;
+  border-color: #be123c;
+}
+
+.nsu-fav-pill-action {
+  background: none;
+  border: none;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.nsu-fav-pill-action:hover {
+  opacity: 1;
 }
 
 
